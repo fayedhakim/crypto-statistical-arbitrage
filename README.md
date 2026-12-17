@@ -86,4 +86,4 @@ The current implementation is a historical simulation. It assumes frictionless e
 
 ## Background
 
-The original project was developed by Fayed Hakim and Aarohi Soodan for Georgia Tech's Systems Computation for Finance course. The model adapts Marco Avellaneda and Jeong-Hyun Lee's [Statistical Arbitrage in the U.S. Equities Market](https://math.nyu.edu/~avellane/AvellanedaLeeStatArb071008.pdf) to hourly cryptocurrency data.
+The model adapts Marco Avellaneda and Jeong-Hyun Lee's [Statistical Arbitrage in the U.S. Equities Market](https://math.nyu.edu/~avellane/AvellanedaLeeStatArb071008.pdf) to hourly cryptocurrency data.
