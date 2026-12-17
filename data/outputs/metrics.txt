@@ -1,0 +1,8 @@
+Hours: 8760
+Initial equity: $100,000.00
+Final equity: $105,692.57
+Total return: 5.6926%
+Annualized Sharpe (0% benchmark): 0.38730
+Maximum drawdown: 18.5876%
+Trough: 2022-06-18 21:00:00+00:00
+Transactions: 9669
