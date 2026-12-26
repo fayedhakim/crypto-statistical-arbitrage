@@ -177,9 +177,37 @@ The default research database is `data/market/binance_history.sqlite3`. It conta
 python -m cryptoarbstrat paper-live BTC-USD ETH-USD SOL-USD XRP-USD ADA-USD
 ```
 
-The GitHub Actions workflow is scheduled at minute 17 of every UTC hour, including weekends. GitHub can delay or drop scheduled events. Open **Actions → Coinbase paper trading** to review the trigger and result of each run. Optionally set the repository variable `PAPER_PRODUCTS` to a space-separated list of Coinbase USD pairs. Each successful cycle shows equity, cash, exposure and fill count in the run summary. Download the `coinbase-paper-results` artifact for the trade ledger, equity curve, positions and scores.
+The [Cloudflare Worker](deploy/cloudflare) dispatches the GitHub Actions job at minute 17 of every UTC hour. The job runs on GitHub's hosted runner and writes results under **Actions → Coinbase paper trading**. Optionally set the repository variable `PAPER_PRODUCTS` to a space-separated list of Coinbase USD pairs. The run summary shows equity, cash, exposure and fills. The `coinbase-paper-results` artifact contains the trade ledger, equity curve, positions and scores.
 
-The job restores its SQLite account from the most recent checkpoint artifact. Checkpoints and results are retained for 14 days. If the checkpoint expires after previous runs, the job fails instead of starting over with fresh cash. Save a checkpoint before a long pause. A delayed run can recover candle data and trade the latest completed bar using current quotes. Missed decision times receive no simulated fills.
+### Move the paper account from the Mac
+
+Do this when ready to cut over. Finish any running Mac job and stop its LaunchAgent before exporting, so only one runner writes the account. The export uses SQLite's backup API and keeps all paper-account history, including processed bars. It drops cached market data from the exported copy. The first GitHub trading run repopulates those candles.
+
+```bash
+launchctl bootout "gui/$(id -u)/com.fayedhakim.cryptoarbstrat.paper"
+set -o pipefail
+python3 scripts/paper_checkpoint.py export \
+  "$HOME/Library/Application Support/CryptoStatArb/state/coinbase_live.sqlite3" |
+  gh secret set PAPER_CHECKPOINT_B64 --repo fayedhakim/crypto-statistical-arbitrage
+gh workflow enable paper-trading.yml --repo fayedhakim/crypto-statistical-arbitrage
+gh workflow run paper-trading.yml --ref main -f import_mac_checkpoint=true \
+  --repo fayedhakim/crypto-statistical-arbitrage
+```
+
+Use the authenticated GitHub CLI from the repo root. Confirm the import run succeeded and published `coinbase-paper-state-v2`, then remove the one-time secret with `gh secret delete PAPER_CHECKPOINT_B64 --repo fayedhakim/crypto-statistical-arbitrage`. The import places no fills and refuses to replace a current hosted checkpoint. Ordinary runs require the version 2 checkpoint and stop if it is missing or expired. Checkpoints and result artifacts are retained for 14 days, so preserve an account backup before a long pause. If moving back to the Mac after cloud trading has started, restore the latest hosted checkpoint before starting the LaunchAgent again.
+
+### Deploy the Cloudflare Worker
+
+Create a fine-grained GitHub personal access token restricted to `fayedhakim/crypto-statistical-arbitrage` with repository **Actions: Read and write**. Store it only as the Worker secret `GITHUB_DISPATCH_TOKEN`. From the repository root, run the following with Node.js and a Cloudflare account.
+
+```bash
+cd deploy/cloudflare
+npx wrangler@4 login
+npx wrangler@4 deploy
+npx wrangler@4 secret put GITHUB_DISPATCH_TOKEN
+```
+
+Paste the token only at Wrangler's secret prompt. The Worker has no public HTTP route. After the next `:17` UTC trigger, look for the dispatch in the Worker logs and confirm GitHub posted paper results with the same Cloudflare scheduled timestamp. Cloudflare's acceptance log confirms dispatch only. GitHub's run summary confirms whether the strategy completed. Delayed executions use the latest completed bar and do not simulate fills at missed decision times.
 
 ## Replay a strategy on historical data
 

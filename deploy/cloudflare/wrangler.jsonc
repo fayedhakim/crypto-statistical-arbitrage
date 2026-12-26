@@ -1,0 +1,14 @@
+{
+  "name": "cryptoarbstrat-paper-scheduler",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-26",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["17 * * * *"] },
+  "vars": {
+    "GITHUB_OWNER": "fayedhakim",
+    "GITHUB_REPO": "crypto-statistical-arbitrage",
+    "GITHUB_REF": "main"
+  }
+}
