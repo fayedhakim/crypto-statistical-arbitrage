@@ -177,7 +177,7 @@ The default research database is `data/market/binance_history.sqlite3`. It conta
 python -m cryptoarbstrat paper-live BTC-USD ETH-USD SOL-USD XRP-USD ADA-USD
 ```
 
-The GitHub Actions workflow runs at minute 12 of every UTC hour, including weekends. Once the workflow is on the repository's default branch, open **Actions → Coinbase paper trading → Run workflow** for the first run. Optionally set the repository variable `PAPER_PRODUCTS` to a space-separated list of Coinbase USD pairs. Each successful cycle shows equity, cash, exposure and fill count in the run summary. Download the `coinbase-paper-results` artifact for the trade ledger, equity curve, positions and scores.
+The GitHub Actions workflow is scheduled at minute 17 of every UTC hour, including weekends. GitHub can delay or drop scheduled events. Open **Actions → Coinbase paper trading** to review the trigger and result of each run. Optionally set the repository variable `PAPER_PRODUCTS` to a space-separated list of Coinbase USD pairs. Each successful cycle shows equity, cash, exposure and fill count in the run summary. Download the `coinbase-paper-results` artifact for the trade ledger, equity curve, positions and scores.
 
 The job restores its SQLite account from the most recent checkpoint artifact. Checkpoints and results are retained for 14 days. If the checkpoint expires after previous runs, the job fails instead of starting over with fresh cash. Save a checkpoint before a long pause. A delayed run can recover candle data and trade the latest completed bar using current quotes. Missed decision times receive no simulated fills.
 

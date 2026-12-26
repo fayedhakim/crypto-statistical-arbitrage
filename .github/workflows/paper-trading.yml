@@ -2,7 +2,7 @@ name: Coinbase paper trading
 
 on:
   schedule:
-    - cron: '12 * * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
