@@ -1,4 +1,5 @@
 .venv/
+StatArb/
 __pycache__/
 *.py[cod]
 .DS_Store
@@ -6,5 +7,6 @@ __pycache__/
 .env.*
 data/inputs/
 data/outputs/*.csv
+data/market/
 *.pdf
 *.zip

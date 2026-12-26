@@ -82,7 +82,116 @@ The simulation writes two eigenvector histories (`task1a_1.csv`, `task1a_2.csv`)
 - Test explicit factor hedges and measure how much market exposure remains.
 - Build a forward paper-trading experiment using completed Kraken candles and time-stamped universe snapshots. Record executable spreads, fees, borrow costs and simulated fills.
 
-The current implementation is a historical simulation. It assumes frictionless execution and access to short positions. It has no live exchange connection.
+The original `tools/` implementation is a historical simulation. The new
+`cryptoarbstrat/` package adds a public Coinbase data pipeline and persistent
+paper-trading path without changing that reproducibility baseline.
+
+## Live-data research and paper trading
+
+The extended implementation has four deliberately separate layers:
+
+| Layer | Modules | Responsibility |
+|---|---|---|
+| Market data | `coinbase.py`, `collector.py`, `live.py` | Historical pagination, incremental recovery, REST quotes and reconnecting WebSocket quotes |
+| Storage | `storage.py` | Deduplicated OHLCV, quotes, model runs, paper trades, positions and equity in SQLite |
+| Research model | `model.py`, `signals.py` | Rolling PCA factors, residual AR(1)/OU estimates, half-life filtering and stateful score thresholds |
+| Paper execution | `paper.py`, `service.py` | Fixed-dollar fractional positions executed at observed bid/ask with fees and optional slippage |
+
+Only public market-data endpoints are used. No Coinbase account, API key or
+trading permission is needed, and the code contains no order-submission path.
+
+Install the dependencies and inspect the CLI:
+
+```bash
+python -m pip install -r requirements.txt
+python -m cryptoarbstrat --help
+```
+
+Backfill enough completed hourly candles for an initial model fit:
+
+```bash
+python -m cryptoarbstrat backfill BTC-USD ETH-USD SOL-USD XRP-USD ADA-USD \
+  --start 2025-01-01 --granularity 3600
+```
+
+Score the locally stored data without trading:
+
+```bash
+python -m cryptoarbstrat score BTC-USD ETH-USD SOL-USD XRP-USD ADA-USD
+```
+
+Run one data-update/model/paper-execution cycle. Repeating it before a new
+completed candle only marks the existing portfolio and does not trade twice:
+
+```bash
+python -m cryptoarbstrat paper-step BTC-USD ETH-USD SOL-USD XRP-USD ADA-USD \
+  --position-notional 2500 --fee-bps 5
+```
+
+For a prospective experiment, schedule `paper-step` shortly after each hourly
+candle closes. It recovers missing completed candles before scoring. The live
+ticker recorder is optional:
+
+```bash
+python -m cryptoarbstrat stream-quotes BTC-USD ETH-USD SOL-USD
+python -m cryptoarbstrat status
+```
+
+The default database is `data/market/coinbase.sqlite3`, which is ignored by
+Git. Use `--db PATH` before the subcommand to select another database. Dynamic
+PCA is available with `--variance-threshold 0.75`; omitting it uses the original
+two-component model. The default 48-candle half-life ceiling implements the
+filter proposed in the Sigma discussion.
+
+Run the offline implementation tests with:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Historical collection and dated research universes
+
+The historical collector uses public [Binance spot OHLCV archives](https://github.com/binance/binance-public-data/) and discovers candidate markets from the archive catalog, including archived symbols that have since stopped trading. Each period starts at midnight UTC, anchored to the requested start date. The default ranks USDT markets every seven days by the sum of the prior 30 completed days of exchange quote volume. A market needs positive volume on at least 80% of those days, including the day before selection. A built-in list filters common stablecoin base assets.
+
+```bash
+python -m cryptoarbstrat history collect --run jan-2025 \
+  --start 2025-01-01 --end 2025-02-01
+
+python -m cryptoarbstrat history universe --run jan-2025 \
+  --at 2025-01-08T00:00Z --basket-size 2
+```
+
+The start is inclusive and the end is exclusive. The first command stores each period's ranked top 40 and collects hourly OHLCV for those members plus 241 hours of pre-period warm-up. It reports periods with fewer than 40 eligible markets and memberships with missing hourly bars. Use `--symbols BTCUSDT ETHUSDT SOLUSDT XRPUSDT ADAUSDT` to limit a trial to five candidates. The default scans the archived quote universe and can take longer on the first run. Use `--quote`, `--rebalance-days`, and `--volume-days` to change the universe definition.
+
+The second command reads the active universe at the requested timestamp. Use `--basket-size 3` for triples or omit the flag for membership and coverage only. A pair or triple is ranked by mean pairwise correlation of hourly returns using completed candles from the prior 240 hours. Assets with incomplete windows are skipped. This is a screening statistic for subsequent cointegration or mean-reversion tests.
+
+The default research database is `data/market/binance_history.sqlite3`. It contains `history_periods`, `history_members`, and hourly `candles`. ZIPs are cached in `data/market/binance_cache/`. Rerun the same command to reuse the cache and update coverage as archives become available. Research prices are Binance spot USDT and Coinbase paper execution uses Coinbase quotes.
+
+[CoinStats](https://coinstats.app/api-docs/api-docs/openapi/get-coins-charts) provides global-average price series for a cross-market comparison. [CoinMarketCap historical listings](https://coinmarketcap.com/api/documentation/pro-api-reference/cryptocurrency) are a paid-plan option for end-of-day market-cap ranks. [Kraken bulk OHLCVT](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) is an alternative for exchange-specific hourly research.
+
+## Scheduled live paper trading
+
+`paper-live` updates the latest completed Coinbase candles, removes candles older than 30 days and quotes older than two days, and runs the hourly PCA/OU strategy. It keeps positions, fills, scores and equity history. The defaults use five Coinbase USD products and a dedicated `data/market/coinbase_live.sqlite3` database. You can change the products or pass `--retention-days` and `--quote-retention-days`.
+
+```bash
+python -m cryptoarbstrat paper-live BTC-USD ETH-USD SOL-USD XRP-USD ADA-USD
+```
+
+The GitHub Actions workflow runs at minute 12 of every UTC hour, including weekends. Once the workflow is on the repository's default branch, open **Actions → Coinbase paper trading → Run workflow** for the first run. Optionally set the repository variable `PAPER_PRODUCTS` to a space-separated list of Coinbase USD pairs. Each successful cycle shows equity, cash, exposure and fill count in the run summary. Download the `coinbase-paper-results` artifact for the trade ledger, equity curve, positions and scores.
+
+The job restores its SQLite account from the most recent checkpoint artifact. Checkpoints and results are retained for 14 days. If the checkpoint expires after previous runs, the job fails instead of starting over with fresh cash. Save a checkpoint before a long pause. A delayed run can recover candle data and trade the latest completed bar using current quotes. Missed decision times receive no simulated fills.
+
+## Replay a strategy on historical data
+
+Run `history collect` for the desired dates before starting a replay. You can run several strategies over the same collected universe and candles.
+
+```bash
+python -m cryptoarbstrat backtest --run jan-2025 \
+  --start 2025-01-08 --end 2025-01-15 --strategy pca-ou \
+  --output-dir data/market/backtests/jan-pca-ou
+```
+
+For a new strategy, pass `--strategy module:function`. Its function receives a UTC-indexed close-price window ending before the decision bar and a Series of current position directions for the active universe. Return a Series indexed by symbols with directions −1, 0 or +1. The replay uses that bar's open for fills with configurable costs and marks equity at the close. Missing opens defer fills, and missing marks are counted in the equity output. The interval is UTC and end-exclusive. Each replay writes equity and trade CSVs to a fresh output folder.
 
 ## Background
 

@@ -1,0 +1,75 @@
+name: Coinbase paper trading
+
+on:
+  schedule:
+    - cron: '12 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: coinbase-paper-account
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PAPER_PRODUCTS: ${{ vars.PAPER_PRODUCTS || 'BTC-USD ETH-USD SOL-USD XRP-USD ADA-USD' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Restore paper account
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          mkdir -p data/market
+          previous="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=coinbase-paper-state&per_page=100" \
+            --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          if [[ -n "$previous" ]]; then
+            gh run download "$previous" --name coinbase-paper-state --dir data/market
+            test -s data/market/coinbase_live.sqlite3
+          else
+            prior_success="$(gh run list --workflow paper-trading.yml --branch "$DEFAULT_BRANCH" \
+              --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+            if [[ -n "$prior_success" ]]; then
+              echo "::error::Previous paper checkpoint is missing or expired. Restore it before continuing."
+              exit 1
+            fi
+          fi
+      - name: Collect candles and run paper strategy
+        run: |
+          read -r -a products <<< "$PAPER_PRODUCTS"
+          for product in "${products[@]}"; do
+            [[ "$product" =~ ^[A-Z0-9]+-USD$ ]] || { echo "::error::Invalid Coinbase USD product"; exit 1; }
+          done
+          python -m cryptoarbstrat paper-live "${products[@]}"
+          cat data/market/live_report/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish paper checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: coinbase-paper-state
+          path: data/market/coinbase_live.sqlite3
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - name: Publish results
+        uses: actions/upload-artifact@v4
+        with:
+          name: coinbase-paper-results
+          path: data/market/live_report/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
