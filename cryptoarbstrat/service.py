@@ -49,7 +49,22 @@ class PaperTradingService:
         grid = pd.date_range(end=latest, periods=self.strategy_config.lookback + 1, freq=interval)
         prices = prices.reindex(grid)
         prices = prices.loc[:, prices.iloc[-1].notna()]
-        snapshot = self.model.fit(prices)
+        try:
+            snapshot = self.model.fit(prices)
+        except ValueError as error:
+            if str(error) != "at least two complete, non-constant assets are required":
+                raise
+            # Incremental updates can skip gaps before the most recent candle.
+            # Refresh the same completed window once, before any paper fills.
+            start = grid[0] if earliest is None else max(grid[0], earliest)
+            if start > latest:
+                raise
+            print(f"Insufficient usable assets at {latest}. Refreshing candles for {list(products)}")
+            self.collector.backfill(products, start, latest + interval, self.granularity)
+            prices = self.store.close_matrix(
+                products, self.granularity, len(grid), end=latest
+            ).reindex(grid)
+            snapshot = self.model.fit(prices.loc[:, prices.iloc[-1].notna()])
         _, held = self.store.load_paper_state(self.broker.config.initial_cash)
         quotes = self.collector.execution_quotes(list(snapshot.scores.index.union(held.index)))
         now = pd.Timestamp.now(tz="UTC")
